@@ -3606,7 +3606,7 @@ export const DataProvider = ({ children }) => {
       const { error: upsertErr } = await supabase.from('stock_sucursales').upsert(payload, { onConflict: 'sucursal_id,producto_id,es_evento' });
       if (upsertErr) throw upsertErr;
 
-      const auditPayload = payload.map(item => ({
+      const auditPayload = payload.map((item, idx) => ({
         sucursal_id: item.sucursal_id,
         producto_id: item.producto_id,
         usuario_id: user?.auth_id || null,
@@ -3614,7 +3614,7 @@ export const DataProvider = ({ children }) => {
         cantidad: item.cantidad,
         stock_resultante: item.cantidad,
         es_evento: false,
-        detalle: 'Carga de inventario general de sucursal'
+        detalle: inventoryItems[idx]?.detalle || 'Carga de inventario general de sucursal'
       }));
 
       if (auditPayload.length > 0) {

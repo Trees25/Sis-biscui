@@ -1,6 +1,15 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { useData } from '../../context/DataContext';
-import { formatTipo, formatQuantity, normalizeWeight, getTareByTipo, calculateNetWeight } from '../../utils/formatters';
+import {
+  formatTipo,
+  formatQuantity,
+  normalizeWeight,
+  getTareByTipo,
+  calculateNetWeight,
+  calculateMultiContainerNetWeight,
+  isWeightProduct
+} from '../../utils/formatters';
+import ContainerWeightInput from '../common/ContainerWeightInput';
 
 const EditStockModal = () => {
   const {
@@ -14,8 +23,9 @@ const EditStockModal = () => {
   } = useData();
 
   const prod = (productos || []).find(p => p.id === editStockForm?.producto_id);
-  const isWeight = prod?.unidad_medida === 'peso' || prod?.categoria === 'helados';
+  const isWeight = isWeightProduct(prod);
   const tareVal = prod ? getTareByTipo(prod?.tipo) : 0;
+  const usesContainers = isWeight && tareVal > 0;
 
   const stockActual = editStockItemDetails?.stock_actual !== undefined
     ? Number(editStockItemDetails.stock_actual)
@@ -23,40 +33,47 @@ const EditStockModal = () => {
 
   const [mode, setMode] = useState('sumar'); // 'sumar' or 'fijar'
   const [inputValue, setInputValue] = useState('');
-  const [containerCount, setContainerCount] = useState(1);
   const [inputWeights, setInputWeights] = useState(['']);
+  const [errorMsg, setErrorMsg] = useState('');
 
-  let calc = { gross: 0, tare: 0, net: 0 };
+  let calc = { gross: 0, tare: 0, net: 0, filledCount: 0, hasEmpty: false };
   let hasInput = false;
 
-  if (isWeight && tareVal > 0) {
-    inputWeights.forEach(w => {
-      const norm = normalizeWeight(w);
-      if (norm > 0) {
-        calc.gross += norm;
-        calc.net += Math.max(0, norm - tareVal);
-        hasInput = true;
-      }
-    });
-    calc.tare = tareVal * containerCount;
+  if (usesContainers) {
+    calc = calculateMultiContainerNetWeight(inputWeights, prod?.tipo);
+    hasInput = calc.filledCount > 0 || (mode === 'fijar' && inputWeights.length === 0);
   } else if (isWeight) {
     calc = calculateNetWeight(inputValue, prod?.tipo, true, 1);
     hasInput = inputValue !== '' && !isNaN(normalizeWeight(inputValue)) && calc.gross > 0;
   } else {
-    calc = { gross: Number(inputValue || 0), tare: 0, net: Number(inputValue || 0) };
-    hasInput = inputValue !== '' && !isNaN(Number(inputValue.toString().replace(',', '.'))) && calc.gross > 0;
+    const parsed = Number(String(inputValue || '').replace(',', '.'));
+    calc = { gross: isNaN(parsed) ? 0 : parsed, tare: 0, net: isNaN(parsed) ? 0 : parsed, filledCount: 0, hasEmpty: false };
+    hasInput = inputValue !== '' && !isNaN(parsed) && (mode === 'fijar' ? parsed >= 0 : parsed > 0);
   }
 
   const resultStock = mode === 'sumar'
     ? (isWeight ? Number((stockActual + calc.net).toFixed(3)) : (stockActual + calc.net))
-    : calc.net;
+    : (isWeight ? Number(Math.max(0, calc.net).toFixed(3)) : Math.max(0, calc.net));
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    setErrorMsg('');
+
+    if (usesContainers && inputWeights.length > 0 && calc.hasEmpty) {
+      // Si en modo 'sumar' no cargó absolutamente nada en el único casillero inicial, simplemente cerrar
+      if (mode === 'sumar' && inputWeights.length === 1 && calc.filledCount === 0) {
+        setShowEditStockModal(false);
+        return;
+      }
+      setErrorMsg('Completá el peso bruto de todos los envases cargados (o reducí la cantidad de envases).');
+      return;
+    }
+
     if (!hasInput && mode === 'sumar') {
       setShowEditStockModal(false);
       return;
     }
+
     handleSaveStockAdmin({
       ...editStockForm,
       cantidad: resultStock
@@ -79,8 +96,10 @@ const EditStockModal = () => {
     WebkitBackdropFilter: 'blur(4px)'
   }}>
     <div className="glass-card" style={{
-      maxWidth: '440px',
+      maxWidth: '460px',
       width: '100%',
+      maxHeight: '90vh',
+      overflowY: 'auto',
       background: 'rgba(255, 255, 255, 0.98)',
       color: '#000'
     }}>
@@ -97,11 +116,25 @@ const EditStockModal = () => {
           color: 'var(--text-dark)',
           fontFamily: 'Outfit'
         }}>Ajustar Stock</h3>
-        <button className="btn btn-outline btn-sm" style={{
+        <button type="button" className="btn btn-outline btn-sm" style={{
           borderColor: 'rgba(0,0,0,0.2)',
           color: 'var(--text-dark)'
         }} onClick={() => setShowEditStockModal(false)}>✕</button>
       </div>
+
+      {errorMsg && (
+        <div style={{
+          background: 'rgba(231, 76, 60, 0.12)',
+          color: '#c0392b',
+          padding: '0.6rem 0.85rem',
+          borderRadius: '8px',
+          fontSize: '0.83rem',
+          marginBottom: '1rem',
+          border: '1px solid rgba(231, 76, 60, 0.3)'
+        }}>
+          ⚠️ {errorMsg}
+        </div>
+      )}
 
       <form onSubmit={handleSubmit}>
         <div style={{
@@ -117,14 +150,14 @@ const EditStockModal = () => {
           }}>({formatTipo(editStockItemDetails.tipo)})</span></div>
           {tareVal > 0 && (
             <div style={{ fontSize: '0.8rem', color: 'var(--primary)', fontWeight: 600, marginTop: '2px' }}>
-              Envase: {formatTipo(prod?.tipo)} • Tara: {tareVal.toFixed(3)} kg
+              Envase: {formatTipo(prod?.tipo)} • Tara: {tareVal.toFixed(3)} kg c/u
             </div>
           )}
           <div><strong>Sucursal:</strong> {editStockItemDetails.sucursal_nombre}</div>
           <div><strong>Tipo de Stock:</strong> {editStockForm.es_evento ? 'Eventos' : 'Común'}</div>
           <div style={{ marginTop: '0.4rem', borderTop: '1px solid rgba(0,0,0,0.06)', paddingTop: '0.4rem' }}>
             <strong>Stock Actual:</strong> <span style={{ color: 'var(--primary)', fontWeight: 700 }}>
-              {formatQuantity(stockActual, { ...prod, unidad_medida: isWeight ? 'peso' : prod?.unidad_medida })}
+              {formatQuantity(stockActual, prod)}
             </span>
           </div>
         </div>
@@ -135,7 +168,10 @@ const EditStockModal = () => {
             type="button"
             className={`btn btn-sm ${mode === 'sumar' ? 'btn-primary' : 'btn-outline'}`}
             style={{ flex: 1 }}
-            onClick={() => setMode('sumar')}
+            onClick={() => {
+              setMode('sumar');
+              setErrorMsg('');
+            }}
           >
             ➕ Sumar al Stock
           </button>
@@ -143,7 +179,10 @@ const EditStockModal = () => {
             type="button"
             className={`btn btn-sm ${mode === 'fijar' ? 'btn-primary' : 'btn-outline'}`}
             style={{ flex: 1 }}
-            onClick={() => setMode('fijar')}
+            onClick={() => {
+              setMode('fijar');
+              setErrorMsg('');
+            }}
           >
             ✏️ Fijar Stock Exacto
           </button>
@@ -154,70 +193,25 @@ const EditStockModal = () => {
             color: 'var(--text-dark)',
             fontWeight: 600,
             display: 'block',
-            marginBottom: '0.4rem'
+            marginBottom: '0.5rem'
           }}>
             {mode === 'sumar'
               ? `Cantidad a Sumar (${isWeight ? 'peso balanza' : 'unidades'})`
               : `Nuevo Stock Total (${isWeight ? 'kg' : 'unidades'})`}
           </label>
-          
-          {isWeight && tareVal > 0 ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-                <span style={{ fontSize: '0.9rem', color: 'var(--text-light)', fontWeight: 600 }}>Cant. envases:</span>
-                <input
-                  type="number"
-                  min="0"
-                  step="1"
-                  className="form-control text-center"
-                  value={containerCount}
-                  onChange={e => {
-                    const count = Math.max(0, parseInt(e.target.value) || 0);
-                    setContainerCount(count);
-                    const nextWeights = [...inputWeights];
-                    while (nextWeights.length < count) nextWeights.push('');
-                    if (nextWeights.length > count) nextWeights.splice(count);
-                    setInputWeights(nextWeights);
-                  }}
-                  style={{ padding: '0.2rem', fontSize: '1rem', width: '80px', fontWeight: 'bold' }}
-                />
-              </div>
-              
-              <div style={{ maxHeight: '180px', overflowY: 'auto', paddingRight: '4px' }}>
-                {inputWeights.map((w, idx) => (
-                  <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '8px' }}>
-                    <span style={{ fontWeight: 'bold', color: 'var(--primary)', fontSize: '1rem', width: '20px' }}>{idx+1}.</span>
-                    <input
-                      type="number"
-                      step="0.001"
-                      className="form-control"
-                      value={w}
-                      onChange={e => {
-                        const arr = [...inputWeights];
-                        arr[idx] = e.target.value;
-                        setInputWeights(arr);
-                      }}
-                      onBlur={e => {
-                        if (e.target.value !== '') {
-                          const norm = normalizeWeight(e.target.value);
-                          const arr = [...inputWeights];
-                          arr[idx] = norm;
-                          setInputWeights(arr);
-                        }
-                      }}
-                      placeholder="Peso (ej. 5600)"
-                      style={{
-                        border: '1px solid rgba(0,0,0,0.15)',
-                        fontSize: '1.1rem',
-                        fontWeight: 'bold',
-                        flex: 1
-                      }}
-                    />
-                    <span style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-light)' }}>kg</span>
-                  </div>
-                ))}
-              </div>
-            </div>
+
+          {usesContainers ? (
+            <ContainerWeightInput
+              product={prod}
+              weights={inputWeights}
+              onChange={nextWeights => {
+                setInputWeights(nextWeights || []);
+                setErrorMsg('');
+              }}
+              allowEmptyState={false}
+              compact={false}
+              disabled={loading}
+            />
           ) : (
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               {mode === 'sumar' && <span style={{ fontWeight: 'bold', color: 'var(--primary)', fontSize: '1.2rem' }}>+</span>}
@@ -261,27 +255,17 @@ const EditStockModal = () => {
         }}>
           {mode === 'sumar' ? (
             <div>
-              {tareVal > 0 && hasInput && (
-                <div style={{ color: 'var(--text-dark)', fontSize: '0.75rem', marginBottom: '4px' }}>
-                  Bruto: {calc.gross.toFixed(3)} kg - Tara ({calc.tare.toFixed(3)} kg) = <strong>Neto: +{calc.net.toFixed(3)} kg</strong>
-                </div>
-              )}
               <div style={{ color: 'var(--text-light)', fontSize: '0.8rem' }}>
                 {formatQuantity(stockActual, prod)} + {formatQuantity(calc.net, prod)}
               </div>
               <div style={{ fontWeight: 700, color: '#27ae60', marginTop: '2px' }}>
-                ➡️ Resultado Final: {formatQuantity(resultStock, { ...prod, unidad_medida: isWeight ? 'peso' : prod?.unidad_medida })}
+                ➡️ Resultado Final: {formatQuantity(resultStock, prod)}
               </div>
             </div>
           ) : (
             <div>
-              {tareVal > 0 && hasInput && (
-                <div style={{ color: 'var(--text-dark)', fontSize: '0.75rem', marginBottom: '4px' }}>
-                  Bruto: {calc.gross.toFixed(3)} kg - Tara ({calc.tare.toFixed(3)} kg) = <strong>Neto: {calc.net.toFixed(3)} kg</strong>
-                </div>
-              )}
               <div style={{ fontWeight: 700, color: '#27ae60' }}>
-                ➡️ Nuevo Stock Fijado: {formatQuantity(resultStock, { ...prod, unidad_medida: isWeight ? 'peso' : prod?.unidad_medida })}
+                ➡️ Nuevo Stock Fijado: {formatQuantity(resultStock, prod)}
               </div>
             </div>
           )}

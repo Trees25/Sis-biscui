@@ -1,7 +1,17 @@
 import { useState } from 'react';
 import { useData } from '../../context/DataContext';
-import { formatTipo, formatQuantity, normalizeWeight, getTareByTipo, calculateNetWeight, isWeightProduct } from '../../utils/formatters';
+import {
+  formatTipo,
+  formatQuantity,
+  normalizeWeight,
+  getTareByTipo,
+  calculateNetWeight,
+  calculateMultiContainerNetWeight,
+  getContainerPluralLabel,
+  isWeightProduct
+} from '../../utils/formatters';
 import BajasYDevolucionesHistory from '../../components/common/BajasYDevolucionesHistory';
+import ContainerWeightInput from '../../components/common/ContainerWeightInput';
 
 const BranchStockView = ({ adminSelectedBranchId }) => {
   const {
@@ -24,53 +34,92 @@ const BranchStockView = ({ adminSelectedBranchId }) => {
 
   const [stockSubTab, setStockSubTab] = useState('stock'); // 'stock' or 'historial'
   const [inventoryMode, setInventoryMode] = useState(false);
+  const [inventoryActionMode, setInventoryActionMode] = useState('sumar'); // 'sumar' | 'fijar'
   const [inventoryForm, setInventoryForm] = useState({});
-  const [inventoryContainers, setInventoryContainers] = useState({});
 
   const [branchStockCategoryFilter, setBranchStockCategoryFilter] = useState('Todos');
   const [branchStockFormatFilter, setBranchStockFormatFilter] = useState('Todos');
 
   const onSave = () => {
-    const items = Object.entries(inventoryForm)
-      .filter(([, val]) => {
-        if (Array.isArray(val)) return val.some(v => v !== '' && !isNaN(normalizeWeight(v)) && normalizeWeight(v) > 0);
-        return val !== '' && val !== null && !isNaN(Number(val.toString().replace(',', '.'))) && Number(val.toString().replace(',', '.')) !== 0;
-      })
-      .map(([pId, addVal]) => {
+    const entries = Object.entries(inventoryForm).filter(([, val]) => {
+      if (val === undefined || val === null) return false;
+      if (Array.isArray(val)) {
+        // En modo 'fijar' permitir 0 envases (array vacío) para poner en 0 el stock;
+        // en modo 'sumar' exigir al menos 1 envase.
+        return inventoryActionMode === 'fijar' ? true : val.length > 0;
+      }
+      if (val === '') return false;
+      const num = Number(val.toString().replace(',', '.'));
+      if (isNaN(num)) return false;
+      return inventoryActionMode === 'fijar' ? num >= 0 : num !== 0;
+    });
+
+    // Validar que ningún producto con envases tenga casillas de peso incompletas
+    for (const [pId, val] of entries) {
+      if (Array.isArray(val) && val.length > 0) {
         const prod = productos.find(x => x.id === Number(pId));
-        const isW = isWeightProduct(prod);
-        const sData = stockData.find(s => s.producto_id === Number(pId) && s.sucursal_id === targetBranchId && s.es_evento === false);
-        const current = sData ? Number(sData.cantidad) : 0;
-        
-        let addedNet = 0;
-        if (isW) {
-          if (Array.isArray(addVal)) {
-            const tare = getTareByTipo(prod?.tipo);
-            addVal.forEach(w => {
-              if (w !== '' && normalizeWeight(w) > 0) {
-                addedNet += Math.max(0, normalizeWeight(w) - tare);
-              }
-            });
-          } else {
-            const calc = calculateNetWeight(addVal, prod?.tipo, true, 1);
-            addedNet = calc.net;
-          }
-        } else {
-          addedNet = Number(addVal);
+        const calc = calculateMultiContainerNetWeight(val, prod?.tipo);
+        if (calc.hasEmpty) {
+          showToast(
+            `Completá el peso bruto de todos los envases cargados en "${prod?.nombre || 'Producto'}" (o ajustá la cantidad de envases).`,
+            'warning'
+          );
+          return;
         }
-        
-        const finalQty = isW ? Number((current + addedNet).toFixed(3)) : (current + addedNet);
-        return { producto_id: Number(pId), cantidad: finalQty, sucursal_id: targetBranchId };
-      });
+      }
+    }
+
+    const items = entries.map(([pId, enteredVal]) => {
+      const prod = productos.find(x => x.id === Number(pId));
+      const isW = isWeightProduct(prod);
+      const tareVal = getTareByTipo(prod?.tipo);
+      const sData = stockData.find(
+        s => s.producto_id === Number(pId) && s.sucursal_id === targetBranchId && s.es_evento === false
+      );
+      const current = sData ? Number(sData.cantidad) : 0;
+
+      let netAmount;
+      let detalle =
+        inventoryActionMode === 'fijar'
+          ? 'Fijación de inventario en sucursal'
+          : 'Carga de inventario general de sucursal';
+
+      if (isW && tareVal > 0 && Array.isArray(enteredVal)) {
+        const calc = calculateMultiContainerNetWeight(enteredVal, prod?.tipo);
+        netAmount = calc.net;
+        const pluralLabel = getContainerPluralLabel(prod?.tipo);
+        const actionLabel = inventoryActionMode === 'fijar' ? 'Stock fijado' : 'Stock sumado';
+        detalle =
+          calc.filledCount === 0
+            ? `${actionLabel} (0 ${pluralLabel})`
+            : `${actionLabel} (${calc.filledCount} ${pluralLabel}: bruto ${calc.gross.toFixed(3)} kg, tara ${calc.tare.toFixed(3)} kg)`;
+      } else if (isW) {
+        const calc = calculateNetWeight(enteredVal, prod?.tipo, true, 1);
+        netAmount = calc.net;
+      } else {
+        netAmount = Number(enteredVal.toString().replace(',', '.'));
+      }
+
+      const finalQty =
+        inventoryActionMode === 'fijar'
+          ? (isW ? Number(Math.max(0, netAmount).toFixed(3)) : Math.max(0, netAmount))
+          : (isW ? Number(Math.max(0, current + netAmount).toFixed(3)) : Math.max(0, current + netAmount));
+
+      return { producto_id: Number(pId), cantidad: finalQty, sucursal_id: targetBranchId, detalle };
+    });
 
     if (items.length === 0) {
-      showToast('No ingresaste cantidades para sumar al stock.', 'warning');
+      showToast(
+        inventoryActionMode === 'fijar'
+          ? 'No ingresaste cantidades para fijar en el stock.'
+          : 'No ingresaste cantidades para sumar al stock.',
+        'warning'
+      );
       return;
     }
 
     handleSaveInventory(items).then(() => {
       setInventoryForm({});
-      setInventoryContainers({});
       setInventoryMode(false);
     });
   };
@@ -91,7 +140,7 @@ const BranchStockView = ({ adminSelectedBranchId }) => {
           }}>Stock Actual en {adminSelectedBranchId ? myBranch?.nombre : 'mi Sucursal'}</h3>
           {inventoryMode && (
             <p style={{ margin: '0.4rem 0 0 0', fontSize: '0.85rem', color: 'var(--text-light)' }}>
-              Ingresa el peso bruto de balanza (ej: <strong>5600</strong> = 5.600 kg). El sistema <strong>descuenta automáticamente la tara del envase</strong> (vasqueta o balde) y lo suma al stock actual.
+              Para helados en vasquetas o baldes, indicá <strong>cuántos envases</strong> tenés y el <strong>peso bruto de cada uno</strong> (ej: <strong>5600</strong> = 5.600 kg). El sistema <strong>descuenta automáticamente la tara por cada envase</strong>.
             </p>
           )}
         </div>
@@ -149,6 +198,7 @@ const BranchStockView = ({ adminSelectedBranchId }) => {
           {canTakeInventory && !inventoryMode && stockSubTab === 'stock' && (
             <button className="btn btn-outline btn-sm" onClick={() => {
               setInventoryForm({});
+              setInventoryActionMode('sumar');
               setInventoryMode(true);
             }}>
               📋 Hacer Inventario
@@ -156,7 +206,30 @@ const BranchStockView = ({ adminSelectedBranchId }) => {
           )}
 
           {inventoryMode && (
-            <div style={{ display: 'flex', gap: '0.5rem' }}>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+              <div style={{
+                display: 'flex',
+                background: 'rgba(0,0,0,0.05)',
+                padding: '3px',
+                borderRadius: '8px'
+              }}>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${inventoryActionMode === 'sumar' ? 'btn-primary' : 'btn-outline'}`}
+                  style={{ border: 'none', padding: '0.3rem 0.7rem', fontSize: '0.78rem' }}
+                  onClick={() => setInventoryActionMode('sumar')}
+                >
+                  ➕ Sumar al Stock
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${inventoryActionMode === 'fijar' ? 'btn-primary' : 'btn-outline'}`}
+                  style={{ border: 'none', padding: '0.3rem 0.7rem', fontSize: '0.78rem' }}
+                  onClick={() => setInventoryActionMode('fijar')}
+                >
+                  ✏️ Fijar Stock Exacto
+                </button>
+              </div>
               <button className="btn btn-outline btn-sm" onClick={() => {
                 setInventoryForm({});
                 setInventoryMode(false);
@@ -256,31 +329,29 @@ const BranchStockView = ({ adminSelectedBranchId }) => {
                 const cantidadActual = sData ? Number(sData.cantidad) : 0;
                 const isWeight = isWeightProduct(p);
                 const tareVal = getTareByTipo(p.tipo);
+                const usesContainers = isWeight && tareVal > 0;
                 const enteredVal = inventoryForm[p.id];
-                const enteredContainers = inventoryContainers[p.id] !== undefined ? inventoryContainers[p.id] : 0;
-                
-                let calc = { gross: 0, tare: 0, net: 0 };
+
+                let calc = { gross: 0, tare: 0, net: 0, hasEmpty: false };
                 let hasInput = false;
-                if (isWeight && tareVal > 0) {
-                  const arr = Array.isArray(enteredVal) ? enteredVal : [];
-                  arr.forEach(w => {
-                    const norm = normalizeWeight(w);
-                    if (norm > 0) {
-                      calc.gross += norm;
-                      calc.net += Math.max(0, norm - tareVal);
-                      hasInput = true;
-                    }
-                  });
-                  calc.tare = enteredContainers * tareVal;
+                if (usesContainers) {
+                  if (Array.isArray(enteredVal)) {
+                    calc = calculateMultiContainerNetWeight(enteredVal, p.tipo);
+                    hasInput = inventoryActionMode === 'fijar' ? true : calc.filledCount > 0;
+                  }
                 } else if (isWeight) {
                   calc = calculateNetWeight(enteredVal, p.tipo, true, 1);
-                  hasInput = enteredVal !== undefined && enteredVal !== '' && !isNaN(normalizeWeight(enteredVal)) && calc.gross > 0;
+                  hasInput = enteredVal !== undefined && enteredVal !== '' && !isNaN(normalizeWeight(enteredVal)) && (inventoryActionMode === 'fijar' ? calc.gross >= 0 : calc.gross > 0);
                 } else {
-                  calc = { gross: Number(enteredVal || 0), tare: 0, net: Number(enteredVal || 0) };
-                  hasInput = enteredVal !== undefined && enteredVal !== '' && !isNaN(Number(enteredVal.toString().replace(',', '.'))) && calc.gross > 0;
+                  const parsedUnit = enteredVal !== undefined && enteredVal !== '' ? Number(enteredVal.toString().replace(',', '.')) : NaN;
+                  calc = { gross: isNaN(parsedUnit) ? 0 : parsedUnit, tare: 0, net: isNaN(parsedUnit) ? 0 : parsedUnit };
+                  hasInput = !isNaN(parsedUnit) && (inventoryActionMode === 'fijar' ? parsedUnit >= 0 : parsedUnit > 0);
                 }
-                
-                const newTotal = isWeight ? Number((cantidadActual + calc.net).toFixed(3)) : (cantidadActual + calc.net);
+
+                const newTotal =
+                  inventoryActionMode === 'fijar'
+                    ? (isWeight ? Number(Math.max(0, calc.net).toFixed(3)) : Math.max(0, calc.net))
+                    : (isWeight ? Number((cantidadActual + calc.net).toFixed(3)) : (cantidadActual + calc.net));
 
                 return <div key={p.id} className="glass-card" style={{
             padding: '1.2rem',
@@ -312,69 +383,41 @@ const BranchStockView = ({ adminSelectedBranchId }) => {
             }}>
                     {formatTipo(p.tipo)} {tareVal > 0 && <span style={{ fontSize: '0.75rem', color: 'var(--primary)', fontWeight: 600 }}>• Tara: {tareVal.toFixed(3)} kg</span>}
                   </div>
-                  
+
                   {inventoryMode ? (
                     <div style={{ marginTop: '0.5rem', textAlign: 'left' }}>
-                      <div style={{ fontSize: '0.8rem', color: 'var(--text-light)', marginBottom: '4px' }}>
-                        Stock actual: <strong>{formatQuantity(cantidadActual, { ...p, unidad_medida: isWeight ? 'peso' : p.unidad_medida })}</strong>
+                      <div style={{ fontSize: '0.8rem', color: 'var(--text-light)', marginBottom: '6px' }}>
+                        Stock actual: <strong>{formatQuantity(cantidadActual, p)}</strong>
                       </div>
-                      {isWeight && tareVal > 0 ? (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <span style={{ fontSize: '0.85rem', color: 'var(--text-light)' }}>Cant. envases:</span>
-                            <input
-                              type="number"
-                              min="0"
-                              step="1"
-                              className="form-control text-center"
-                              value={enteredContainers}
-                              onChange={e => {
-                                const count = Math.max(0, parseInt(e.target.value) || 0);
-                                setInventoryContainers({ ...inventoryContainers, [p.id]: count });
-                                const currentArr = Array.isArray(inventoryForm[p.id]) ? [...inventoryForm[p.id]] : [];
-                                while (currentArr.length < count) currentArr.push('');
-                                if (currentArr.length > count) currentArr.splice(count);
-                                setInventoryForm({ ...inventoryForm, [p.id]: currentArr });
-                              }}
-                              style={{ padding: '0.2rem', fontSize: '0.9rem', width: '80px' }}
-                            />
-                          </div>
-                          {(Array.isArray(enteredVal) ? enteredVal : []).map((w, idx) => (
-                            <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                              <span style={{ fontWeight: 'bold', color: 'var(--primary)', fontSize: '1rem' }}>{idx+1}.</span>
-                              <input 
-                                type="number" 
-                                step="0.001"
-                                className="form-control text-center" 
-                                value={w} 
-                                placeholder="Peso (ej. 5600)"
-                                onChange={e => {
-                                  const arr = [...(enteredVal || [])];
-                                  arr[idx] = e.target.value;
-                                  setInventoryForm({ ...inventoryForm, [p.id]: arr });
-                                }}
-                                onBlur={e => {
-                                  if (e.target.value !== '') {
-                                    const norm = normalizeWeight(e.target.value);
-                                    const arr = [...(enteredVal || [])];
-                                    arr[idx] = norm;
-                                    setInventoryForm({ ...inventoryForm, [p.id]: arr });
-                                  }
-                                }}
-                                style={{ fontSize: '1rem', flex: 1 }}
-                              />
-                              <span style={{ fontSize: '0.85rem', color: 'var(--text-light)' }}>kg</span>
-                            </div>
-                          ))}
-                        </div>
+                      {usesContainers ? (
+                        <ContainerWeightInput
+                          product={p}
+                          weights={Array.isArray(enteredVal) ? enteredVal : null}
+                          onChange={nextWeights => {
+                            setInventoryForm(prev => {
+                              const copy = { ...prev };
+                              if (nextWeights === null) {
+                                delete copy[p.id];
+                              } else {
+                                copy[p.id] = nextWeights;
+                              }
+                              return copy;
+                            });
+                          }}
+                          allowEmptyState={true}
+                          compact={true}
+                        />
                       ) : (
                         <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                          <span style={{ fontWeight: 'bold', color: 'var(--primary)', fontSize: '1.1rem' }}>+</span>
-                          <input 
-                            type="number" 
+                          {inventoryActionMode === 'sumar' && (
+                            <span style={{ fontWeight: 'bold', color: 'var(--primary)', fontSize: '1.1rem' }}>+</span>
+                          )}
+                          <input
+                            type="number"
                             step={isWeight ? "0.001" : "1"}
-                            className="form-control text-center" 
-                            value={enteredVal !== undefined && !Array.isArray(enteredVal) ? enteredVal : ''} 
+                            min="0"
+                            className="form-control text-center"
+                            value={enteredVal !== undefined && !Array.isArray(enteredVal) ? enteredVal : ''}
                             placeholder={isWeight ? "Peso (ej. 5600)" : "Ej. 5"}
                             onChange={e => setInventoryForm({ ...inventoryForm, [p.id]: e.target.value })}
                             onBlur={e => {
@@ -390,29 +433,24 @@ const BranchStockView = ({ adminSelectedBranchId }) => {
                           </span>
                         </div>
                       )}
-                      {hasInput ? (
-                        <div style={{ 
-                          marginTop: '6px', 
-                          fontSize: '0.78rem', 
-                          padding: '4px 8px', 
-                          background: 'rgba(46, 204, 113, 0.15)', 
-                          color: '#27ae60', 
-                          borderRadius: '6px', 
+                      {hasInput && !calc.hasEmpty ? (
+                        <div style={{
+                          marginTop: '6px',
+                          fontSize: '0.78rem',
+                          padding: '5px 8px',
+                          background: 'rgba(46, 204, 113, 0.15)',
+                          color: '#27ae60',
+                          borderRadius: '6px',
                           fontWeight: 600,
                           textAlign: 'center'
                         }}>
-                          {tareVal > 0 && (
-                            <div style={{ fontSize: '0.72rem', color: 'var(--text-dark)', marginBottom: '2px' }}>
-                              Bruto: {calc.gross.toFixed(3)} kg - Tara ({calc.tare.toFixed(3)} kg) = <strong>Neto: +{calc.net.toFixed(3)} kg</strong>
-                            </div>
-                          )}
-                          ➡️ Nuevo Total: {formatQuantity(newTotal, { ...p, unidad_medida: isWeight ? 'peso' : p.unidad_medida })}
+                          ➡️ {inventoryActionMode === 'fijar' ? 'Nuevo Stock Fijado' : 'Nuevo Total'}: {formatQuantity(newTotal, p)}
                         </div>
-                      ) : (
+                      ) : !hasInput ? (
                         <div style={{ marginTop: '6px', fontSize: '0.75rem', color: 'var(--text-light)', textAlign: 'center' }}>
                           Sin cambios
                         </div>
-                      )}
+                      ) : null}
                     </div>
                   ) : (
                     <>
@@ -422,7 +460,7 @@ const BranchStockView = ({ adminSelectedBranchId }) => {
                         color: cantidadActual > 0 ? 'var(--text-dark)' : 'var(--danger)',
                         marginBottom: '0.5rem'
                       }}>
-                        {formatQuantity(cantidadActual, { ...p, unidad_medida: p.categoria === 'helados' ? 'peso' : p.unidad_medida })}
+                        {formatQuantity(cantidadActual, p)}
                       </div>
                       {cantidadActual > 0 && (
                         <div style={{ display: 'flex', gap: '0.35rem', justifyContent: 'center', marginTop: '0.4rem' }}>
@@ -458,7 +496,7 @@ const BranchStockView = ({ adminSelectedBranchId }) => {
                       )}
                     </>
                   )}
-                </div>
+                </div>;
               })}
             </div>
           </div>;

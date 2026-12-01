@@ -5,7 +5,7 @@
 
 import { readFileSync } from 'fs';
 import { MOTIVOS_BAJA_STOCK, MOTIVOS_DEVOLUCION_FABRICA, validatePositiveId, validateNumber, validateString } from './src/utils/validators.js';
-import { normalizeWeight, calculateNetWeight, getTareByTipo, isFrutaVerdura, isWeightProduct, formatQuantity, formatQuantityShort } from './src/utils/formatters.js';
+import { normalizeWeight, calculateNetWeight, calculateMultiContainerNetWeight, getContainerPluralLabel, getTareByTipo, isFrutaVerdura, isWeightProduct, formatQuantity, formatQuantityShort } from './src/utils/formatters.js';
 
 let passed = 0;
 let failed = 0;
@@ -148,6 +148,31 @@ const updateFrutasSql = readFileSync('./supabase/update_frutas_verduras_unidades
 assert(updateFrutasSql.includes("UPDATE public.productos"), 'Script actualiza public.productos');
 assert(updateFrutasSql.includes("unidad_medida = 'unidad'"), "Establece unidad_medida = 'unidad'");
 assert(updateFrutasSql.includes("categoria <> 'helados'"), 'Excluye helados de la actualización');
+
+// 8. Verificación de cálculo multi-envase (2 o más vasquetas / baldes en carga semanal y stock sucursales)
+console.log('\n📌 Test 8: Cálculo de tara para múltiples envases (vasquetas y baldes)');
+const twoVasquetas = calculateMultiContainerNetWeight(['4500', '3.200'], 'vasqueta_5_6k');
+assert(twoVasquetas.gross === 7.7, '2 vasquetas (4500g + 3.200kg) = 7.700 kg bruto');
+assert(twoVasquetas.tare === 1.26, 'Tara descontada para 2 vasquetas = 1.260 kg (2 × 0.630)');
+assert(twoVasquetas.net === 6.44, 'Neto de 2 vasquetas = 6.440 kg (7.700 - 1.260)');
+assert(twoVasquetas.filledCount === 2 && twoVasquetas.hasEmpty === false, '2 vasquetas completas sin casillas vacías');
+
+const partialVasquetas = calculateMultiContainerNetWeight(['5630', ''], 'vasqueta_5_6k');
+assert(partialVasquetas.gross === 5.63 && partialVasquetas.tare === 0.63 && partialVasquetas.net === 5.0, 'Con 1 vasqueta cargada y 1 vacía, solo descuenta 1 tara (0.630 kg)');
+assert(partialVasquetas.filledCount === 1 && partialVasquetas.totalCount === 2 && partialVasquetas.hasEmpty === true, 'Detecta casilla vacía (hasEmpty = true) para avisar antes de guardar');
+
+const zeroVasquetas = calculateMultiContainerNetWeight([], 'vasqueta_5_6k');
+assert(zeroVasquetas.gross === 0 && zeroVasquetas.tare === 0 && zeroVasquetas.net === 0 && zeroVasquetas.hasEmpty === false, '0 vasquetas resulta en 0.000 kg neto sin error');
+
+const twoBaldes5L = calculateMultiContainerNetWeight(['4190', '3.190'], 'balde_4k');
+assert(twoBaldes5L.tare === 0.38 && twoBaldes5L.net === 7.0, '2 baldes 5L descuentan 0.380 kg de tara (2 × 0.190)');
+
+const twoBaldes10L = calculateMultiContainerNetWeight(['8270', '4270'], 'balde_8k');
+assert(twoBaldes10L.tare === 0.54 && twoBaldes10L.net === 12.0, '2 baldes 10L descuentan 0.540 kg de tara (2 × 0.270)');
+
+assert(getContainerPluralLabel('vasqueta_5_6k') === 'vasquetas', 'Etiqueta plural para vasqueta_5_6k es "vasquetas"');
+assert(getContainerPluralLabel('balde_4k') === 'baldes 5L', 'Etiqueta plural para balde_4k es "baldes 5L"');
+assert(getContainerPluralLabel('balde_8k') === 'baldes 10L', 'Etiqueta plural para balde_8k es "baldes 10L"');
 
 // Resumen final
 console.log(`\n==================================================`);

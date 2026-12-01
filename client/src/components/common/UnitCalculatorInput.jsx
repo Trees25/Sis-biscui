@@ -1,8 +1,7 @@
-import React from 'react';
-import { normalizeWeight } from '../../utils/formatters';
+import { normalizeWeight, isWeightProduct } from '../../utils/formatters';
 
 const UnitCalculatorInput = ({ value, onChange, product, placeholder = "Cantidad", disabled = false, min = 0 }) => {
-  const isWeight = product?.unidad_medida === 'peso' || product?.categoria === 'helados';
+  const isWeight = isWeightProduct(product);
 
   if (isWeight) {
     const displayVal = value !== undefined && value !== null ? value : '';

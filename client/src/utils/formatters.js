@@ -74,6 +74,58 @@ export const calculateNetWeight = (rawInput, tipo, discountTare = true, explicit
 };
 
 /**
+ * Calcula peso bruto, tara acumulada y peso neto para múltiples envases individuales
+ * (ej: 1 sabor dividido en 2 o más vasquetas/baldes).
+ * Descuenta la tara de cada envase cuyo peso bruto haya sido cargado (> 0).
+ */
+export const calculateMultiContainerNetWeight = (weights, tipo) => {
+  const arr = Array.isArray(weights) ? weights : [];
+  const tarePerUnit = getTareByTipo(tipo);
+  let gross = 0;
+  let tare = 0;
+  let net = 0;
+  let filledCount = 0;
+  let hasEmpty = false;
+
+  const perContainer = arr.map(w => {
+    const rawStr = w === undefined || w === null ? '' : String(w).trim();
+    if (rawStr === '') {
+      hasEmpty = true;
+      return { gross: 0, tare: 0, net: 0, filled: false };
+    }
+    const norm = normalizeWeight(rawStr);
+    if (norm <= 0) {
+      hasEmpty = true;
+      return { gross: 0, tare: 0, net: 0, filled: false };
+    }
+    const itemNet = Number(Math.max(0, norm - tarePerUnit).toFixed(3));
+    gross += norm;
+    tare += tarePerUnit;
+    net += itemNet;
+    filledCount += 1;
+    return { gross: norm, tare: tarePerUnit, net: itemNet, filled: true };
+  });
+
+  return {
+    gross: Number(gross.toFixed(3)),
+    tare: Number(tare.toFixed(3)),
+    net: Number(net.toFixed(3)),
+    tarePerUnit,
+    filledCount,
+    totalCount: arr.length,
+    hasEmpty,
+    perContainer
+  };
+};
+
+export const getContainerPluralLabel = (tipo) => {
+  if (tipo === 'vasqueta_5_6k') return 'vasquetas';
+  if (tipo === 'balde_4k') return 'baldes 5L';
+  if (tipo === 'balde_8k') return 'baldes 10L';
+  return 'envases';
+};
+
+/**
  * Determina si un producto es fruta o verdura.
  * En Biscui, las frutas y verduras en stock de sucursales se gestionan por UNIDAD (no por peso).
  * Nota: Los sabores de helado (ej. Frutilla al agua) pertenecen a la categoría 'helados' y se pesan en kg.
