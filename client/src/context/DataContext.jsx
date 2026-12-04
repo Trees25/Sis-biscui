@@ -1,4 +1,4 @@
-import { formatDate, formatQuantity, formatQuantityShort, normalizeWeight, isWeightProduct } from '../utils/formatters';
+import { formatDate, formatQuantity, formatQuantityShort, normalizeWeight, isWeightProduct, calculateNetWeight, calculateMultiContainerNetWeight, getContainerPluralLabel } from '../utils/formatters';
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { supabase } from '../supabaseClient';
 import { enforceRateLimit, invokeProtectedAI } from '../utils/rateLimiter';
@@ -2422,12 +2422,47 @@ export const DataProvider = ({ children }) => {
     e.preventDefault();
     setLoading(true);
     try {
-      const itemsList = Object.entries(retiroItems)
-        .filter(([_, qty]) => qty !== '' && qty !== null && qty !== undefined && Number(qty) > 0)
-        .map(([pId, qty]) => ({
-          producto_id: validatePositiveId(pId, 'Producto'),
-          cantidad: validateNumber(qty, 'Cantidad a retirar', { min: 0.001, max: 100000, allowDecimals: true })
-        }));
+      const rawEntries = Object.entries(retiroItems).filter(([, val]) => {
+        if (val === '' || val === null || val === undefined) return false;
+        if (Array.isArray(val)) return val.length > 0;
+        return Number(val) > 0;
+      });
+
+      for (const [pId, val] of rawEntries) {
+        if (Array.isArray(val) && val.length > 0) {
+          const prod = productos.find(p => p.id === Number(pId));
+          const calc = calculateMultiContainerNetWeight(val, prod?.tipo);
+          if (calc.hasEmpty) {
+            showToast(
+              `Completá el peso bruto de todos los envases cargados en "${prod?.nombre || 'Producto'}" (o ajustá la cantidad de envases).`,
+              'warning'
+            );
+            setLoading(false);
+            return;
+          }
+        }
+      }
+
+      const itemsList = rawEntries
+        .map(([pId, val]) => {
+          const validProdId = validatePositiveId(pId, 'Producto');
+          const prod = productos.find(p => p.id === validProdId);
+          const usesContainers = isWeightProduct(prod) && getTareByTipo(prod?.tipo) > 0;
+          let finalQty;
+          if (usesContainers) {
+            const calc = Array.isArray(val)
+              ? calculateMultiContainerNetWeight(val, prod?.tipo)
+              : calculateNetWeight(val, prod?.tipo, true, 1);
+            finalQty = calc.net;
+          } else {
+            finalQty = validateNumber(val, 'Cantidad a retirar', { min: 0.001, max: 100000, allowDecimals: isWeightProduct(prod) });
+          }
+          return {
+            producto_id: validProdId,
+            cantidad: validateNumber(finalQty, 'Cantidad neta a retirar', { min: 0.001, max: 100000, allowDecimals: true })
+          };
+        })
+        .filter(it => it.cantidad > 0);
       if (itemsList.length === 0) {
         showToast('No has seleccionado ningún producto.', 'warning');
         setLoading(false);
@@ -2554,11 +2589,21 @@ export const DataProvider = ({ children }) => {
       const recs = {};
       const reasons = {};
       itemsMapped.forEach(it => {
-        let val = it.cantidad_cargada > 0 ? it.cantidad_cargada : it.cantidad_preparada;
-        if (it.categoria === 'helados' && val === 0) {
-          val = '';
+        const prodObj = productos.find(p => p.id === it.producto_id) || it;
+        const usesContainers = isWeightProduct(prodObj) && getTareByTipo(prodObj?.tipo) > 0;
+        if (usesContainers) {
+          const expectedCount = it.cantidad_cargada > 0
+            ? it.cantidad_cargada
+            : (it.cantidad_preparada > 0 ? it.cantidad_preparada : it.cantidad_solicitada);
+          const count = Math.min(50, Math.max(0, Math.round(Number(expectedCount) || 0)));
+          recs[it.producto_id] = Array.from({ length: count }, () => '');
+        } else {
+          let val = it.cantidad_cargada > 0 ? it.cantidad_cargada : it.cantidad_preparada;
+          if (it.categoria === 'helados' && val === 0) {
+            val = '';
+          }
+          recs[it.producto_id] = val;
         }
-        recs[it.producto_id] = val;
         reasons[it.producto_id] = '';
       });
       setReceiveItems(recs);
@@ -2768,11 +2813,61 @@ export const DataProvider = ({ children }) => {
     if (!selectedPedido) return;
     setLoading(true);
     try {
-      const items = Object.entries(receiveItems).map(([prodId, qty]) => ({
-        producto_id: validatePositiveId(prodId, 'Producto'),
-        cantidad_recibida: validateNumber(qty === '' ? 0 : qty, 'Cantidad recibida', { min: 0, max: 100000, allowDecimals: true }),
-        motivo_diferencia: sanitizeText(receiveReasons[prodId] || '', 300)
-      }));
+      // 1. Validar que ningún ítem con envases (vasquetas/baldes) tenga pesos vacíos antes de confirmar
+      for (const [prodId, rawVal] of Object.entries(receiveItems)) {
+        const validPId = validatePositiveId(prodId, 'Producto');
+        const prod = productos.find(p => p.id === validPId) || selectedPedido.items.find(it => it.producto_id === validPId);
+        const usesContainers = isWeightProduct(prod) && getTareByTipo(prod?.tipo) > 0;
+        if (usesContainers && Array.isArray(rawVal) && rawVal.length > 0) {
+          const calc = calculateMultiContainerNetWeight(rawVal, prod?.tipo);
+          if (calc.hasEmpty) {
+            showToast(
+              `Completá el peso bruto de todos los envases recibidos en "${prod?.nombre || prod?.producto_nombre || 'Producto'}" (o bajá la cantidad a 0 si no llegó).`,
+              'warning'
+            );
+            setLoading(false);
+            return;
+          }
+        }
+      }
+
+      const containerAuditDetails = {};
+      const items = Object.entries(receiveItems).map(([prodId, rawVal]) => {
+        const validPId = validatePositiveId(prodId, 'Producto');
+        const prod = productos.find(p => p.id === validPId) || selectedPedido.items.find(it => it.producto_id === validPId);
+        const usesContainers = isWeightProduct(prod) && getTareByTipo(prod?.tipo) > 0;
+        let netQty;
+
+        if (usesContainers) {
+          if (Array.isArray(rawVal)) {
+            const calc = calculateMultiContainerNetWeight(rawVal, prod?.tipo);
+            netQty = calc.net;
+            const pluralLabel = getContainerPluralLabel(prod?.tipo);
+            containerAuditDetails[validPId] =
+              calc.filledCount === 0
+                ? `0 ${pluralLabel}`
+                : `${calc.filledCount} ${pluralLabel}: bruto ${calc.gross.toFixed(3)} kg, tara ${calc.tare.toFixed(3)} kg`;
+          } else {
+            const calc = calculateNetWeight(rawVal === '' ? 0 : rawVal, prod?.tipo, true, 1);
+            netQty = calc.net;
+            if (calc.gross > 0) {
+              containerAuditDetails[validPId] = `bruto ${calc.gross.toFixed(3)} kg, tara ${calc.tare.toFixed(3)} kg`;
+            }
+          }
+        } else {
+          netQty = validateNumber(rawVal === '' ? 0 : rawVal, 'Cantidad recibida', {
+            min: 0,
+            max: 100000,
+            allowDecimals: isWeightProduct(prod)
+          });
+        }
+
+        return {
+          producto_id: validPId,
+          cantidad_recibida: validateNumber(netQty, 'Cantidad neta recibida', { min: 0, max: 100000, allowDecimals: true }),
+          motivo_diferencia: sanitizeText(receiveReasons[prodId] || '', 300)
+        };
+      });
       const {
         error: rpcErr
       } = await supabase.rpc('recibir_pedido', {
@@ -2821,6 +2916,7 @@ export const DataProvider = ({ children }) => {
         // Registrar auditoría de recepción en la sucursal de destino
         if (item.cantidad_recibida > 0) {
           const pId = prod?.id || item.producto_id;
+          const extraDetail = containerAuditDetails[pId] ? ` (${containerAuditDetails[pId]})` : '';
           auditInserts.push({
             sucursal_id: selectedPedido.sucursal_destino_id,
             producto_id: pId,
@@ -2829,15 +2925,15 @@ export const DataProvider = ({ children }) => {
             cantidad: item.cantidad_recibida,
             stock_resultante: destStockMap[pId] !== undefined ? destStockMap[pId] : item.cantidad_recibida,
             es_evento: selectedPedido.es_evento || false,
-            detalle: `Recepción de Pedido #${selectedPedido.id}`
+            detalle: `Recepción de Pedido #${selectedPedido.id}${extraDetail}`
           });
         }
 
-        // Restar kilos reales de helado del stock de la fábrica
+        // Restar kilos reales netos de helado del stock de la fábrica
         if (isHelado) {
           const kilosARestar = item.cantidad_recibida;
           if (kilosARestar > 0 && factoryStockMap[prod.id] !== undefined) {
-            const nuevoStockFabrica = Number(factoryStockMap[prod.id]) - Number(kilosARestar);
+            const nuevoStockFabrica = Number((Number(factoryStockMap[prod.id]) - Number(kilosARestar)).toFixed(3));
             factoryStockMap[prod.id] = nuevoStockFabrica;
             factoryStockUpserts.push({
               sucursal_id: 1,
@@ -2845,6 +2941,7 @@ export const DataProvider = ({ children }) => {
               cantidad: nuevoStockFabrica,
               es_evento: selectedPedido.es_evento || false
             });
+            const extraDetail = containerAuditDetails[prod.id] ? ` (${containerAuditDetails[prod.id]})` : '';
             auditInserts.push({
               sucursal_id: 1,
               producto_id: prod.id,
@@ -2853,7 +2950,7 @@ export const DataProvider = ({ children }) => {
               cantidad: -kilosARestar,
               stock_resultante: nuevoStockFabrica,
               es_evento: selectedPedido.es_evento || false,
-              detalle: `Envío a sucursal por Pedido #${selectedPedido.id}`
+              detalle: `Envío a sucursal por Pedido #${selectedPedido.id}${extraDetail}`
             });
           }
         }

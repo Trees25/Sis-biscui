@@ -69,8 +69,8 @@ const BranchInventoryCheckView = () => {
           const pluralLabel = getContainerPluralLabel(prod?.tipo);
           const detailText =
             calc.filledCount === 0
-              ? `Ajuste semanal de inventario (0 ${pluralLabel})`
-              : `Ajuste semanal (${calc.filledCount} ${pluralLabel}: bruto ${calc.gross.toFixed(3)} kg, tara ${calc.tare.toFixed(3)} kg)`;
+              ? `Control diario de inventario (0 ${pluralLabel})`
+              : `Control diario (${calc.filledCount} ${pluralLabel}: bruto ${calc.gross.toFixed(3)} kg, tara ${calc.tare.toFixed(3)} kg)`;
 
           stockUpserts.push({
             sucursal_id: user.sucursal_id,
@@ -123,7 +123,7 @@ const BranchInventoryCheckView = () => {
             tipo_movimiento: diff > 0 ? 'sobrante_inventario' : 'merma_inventario',
             cantidad: diff,
             stock_resultante: validRealQty,
-            detalle: 'Ajuste semanal de inventario'
+            detalle: 'Control diario de inventario'
           });
         }
       }
@@ -160,13 +160,13 @@ const BranchInventoryCheckView = () => {
   return (
     <div className="card">
       <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
-        <h2>Control de Inventario Semanal</h2>
+        <h2>Control diario</h2>
         <button
           className="btn btn-primary btn-sm"
           onClick={handleSubmit}
           disabled={loading || modifiedCount === 0}
         >
-          {loading ? 'Guardando...' : `Guardar Ajuste de Inventario${modifiedCount > 0 ? ` (${modifiedCount})` : ''}`}
+          {loading ? 'Guardando...' : `Guardar Control diario${modifiedCount > 0 ? ` (${modifiedCount})` : ''}`}
         </button>
       </div>
       <div className="card-body">
@@ -326,7 +326,7 @@ const BranchInventoryCheckView = () => {
           disabled={loading || modifiedCount === 0}
           style={{ width: '100%', padding: '1rem', fontSize: '1.1rem' }}
         >
-          {loading ? 'Guardando...' : 'Guardar Ajuste de Inventario'}
+          {loading ? 'Guardando...' : 'Guardar Control diario'}
         </button>
       </div>
     </div>

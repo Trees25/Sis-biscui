@@ -1,10 +1,11 @@
+import { useState } from 'react';
 import { useData } from '../../context/DataContext';
-import React from 'react';
-import { formatTipo, formatQuantity } from '../../utils/formatters';
+import { formatTipo, formatQuantity, getTareByTipo, isWeightProduct } from '../../utils/formatters';
 import UnitCalculatorInput from '../../components/common/UnitCalculatorInput';
+import ContainerWeightInput from '../../components/common/ContainerWeightInput';
+
 const BranchRetiroInternoView = () => {
   const {
-    productos,
     allProducts,
     stockData,
     categories,
@@ -14,8 +15,8 @@ const BranchRetiroInternoView = () => {
     loading
   } = useData();
 
-  const [branchRetiroSearch, setBranchRetiroSearch] = React.useState('');
-  const [branchRetiroCategoryFilter, setBranchRetiroCategoryFilter] = React.useState('Todos');
+  const [branchRetiroSearch, setBranchRetiroSearch] = useState('');
+  const [branchRetiroCategoryFilter, setBranchRetiroCategoryFilter] = useState('Todos');
 
   return <div className="glass-card fade-in">
       <div style={{
@@ -39,7 +40,7 @@ const BranchRetiroInternoView = () => {
       fontSize: '0.9rem',
       marginBottom: '1.5rem'
     }}>
-        Selecciona los insumos que vas a retirar físicamente de la Fábrica. Al confirmar, el stock se descontará automáticamente de la Fábrica y se sumará a Casa Central.
+        Seleccioná los insumos que vas a retirar físicamente de la Fábrica. Para vasquetas y baldes, indicá cuántos envases retirás y su peso bruto en balanza: el sistema descuenta automáticamente la tara antes de restar de Fábrica y sumar a Casa Central.
       </p>
 
       <div style={{
@@ -84,7 +85,7 @@ const BranchRetiroInternoView = () => {
             <tr>
               <th>Producto / Sabor</th>
               <th>Stock Fábrica (Disponible)</th>
-              <th>Cantidad a Retirar</th>
+              <th style={{ minWidth: '280px' }}>Cantidad / Envases a Retirar</th>
             </tr>
           </thead>
           <tbody>
@@ -92,11 +93,11 @@ const BranchRetiroInternoView = () => {
             if (!branchRetiroSearch) return true;
             return p.nombre.toLowerCase().includes(branchRetiroSearch.toLowerCase()) || p.tipo && formatTipo(p.tipo).toLowerCase().includes(branchRetiroSearch.toLowerCase());
           }).map(p => {
-            // For Retiro Interno, we want to know how much FACTORY stock is available
-            // Factory is sucursal_id = 1
-            const stockFab = stockData.find(s => s.producto_id === p.id && s.sucursal_id === 1)?.cantidad || 0;
+            // For Retiro Interno, we want to know how much FACTORY stock is available (sucursal_id = 1)
+            const stockFab = stockData.find(s => s.producto_id === p.id && s.sucursal_id === 1 && !s.es_evento)?.cantidad || 0;
+            const usesContainers = isWeightProduct(p) && getTareByTipo(p.tipo) > 0;
             return <tr key={p.id}>
-                    <td>
+                    <td style={{ verticalAlign: 'top' }}>
                       <strong>{p.nombre}</strong><br />
                       <span style={{
                   fontSize: '0.8rem',
@@ -105,20 +106,39 @@ const BranchRetiroInternoView = () => {
                     </td>
                     <td style={{
                 color: stockFab > 0 ? 'var(--success)' : 'var(--danger)',
-                fontWeight: 600
+                fontWeight: 600,
+                verticalAlign: 'top'
               }}>
                       {formatQuantity(stockFab, p)}
                     </td>
-                    <td>
-                      <UnitCalculatorInput value={retiroItems[p.id] || ''} onChange={val => {
-                  if (val > stockFab) {
-                    // Optional: warn the user or just allow it if they really want to negative stock
-                  }
-                  setRetiroItems(prev => ({
-                    ...prev,
-                    [p.id]: val
-                  }));
-                }} product={{ ...p, unidad_medida: p.categoria === 'helados' ? 'peso' : p.unidad_medida }} />
+                    <td style={{ verticalAlign: 'top' }}>
+                      {usesContainers ? (
+                        <ContainerWeightInput
+                          product={p}
+                          weights={Array.isArray(retiroItems[p.id]) ? retiroItems[p.id] : null}
+                          onChange={nextWeights => {
+                            setRetiroItems(prev => {
+                              const copy = { ...prev };
+                              if (nextWeights === null) {
+                                delete copy[p.id];
+                              } else {
+                                copy[p.id] = nextWeights;
+                              }
+                              return copy;
+                            });
+                          }}
+                          allowEmptyState={true}
+                          compact={true}
+                          disabled={loading}
+                        />
+                      ) : (
+                        <UnitCalculatorInput value={retiroItems[p.id] || ''} onChange={val => {
+                    setRetiroItems(prev => ({
+                      ...prev,
+                      [p.id]: val
+                    }));
+                  }} product={p} />
+                      )}
                     </td>
                   </tr>;
           })}

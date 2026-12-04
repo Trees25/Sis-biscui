@@ -174,6 +174,29 @@ assert(getContainerPluralLabel('vasqueta_5_6k') === 'vasquetas', 'Etiqueta plura
 assert(getContainerPluralLabel('balde_4k') === 'baldes 5L', 'Etiqueta plural para balde_4k es "baldes 5L"');
 assert(getContainerPluralLabel('balde_8k') === 'baldes 10L', 'Etiqueta plural para balde_8k es "baldes 10L"');
 
+// 9. Verificación de descuento de tara en recepción de pedidos (OrderDetailModal + DataContext)
+console.log('\n📌 Test 9: Descuento automático de tara en recepción de pedidos de sucursales');
+const orderModalSrc = readFileSync('./src/components/modals/OrderDetailModal.jsx', 'utf8');
+const dataCtxSrc = readFileSync('./src/context/DataContext.jsx', 'utf8');
+const retiroViewSrc = readFileSync('./src/views/sucursal/BranchRetiroInternoView.jsx', 'utf8');
+
+assert(orderModalSrc.includes('ContainerWeightInput'), 'OrderDetailModal usa ContainerWeightInput para vasquetas y baldes');
+assert(retiroViewSrc.includes('ContainerWeightInput'), 'BranchRetiroInternoView usa ContainerWeightInput para vasquetas y baldes');
+assert(dataCtxSrc.includes('calculateMultiContainerNetWeight(rawVal, prod?.tipo)'), 'handleConfirmReceive descuenta tara multi-envase antes de llamar a recibir_pedido');
+assert(dataCtxSrc.includes('calculateMultiContainerNetWeight(val, prod?.tipo)'), 'handleRetiroInternoSubmit descuenta tara multi-envase en retiro interno');
+
+const rec1Vasqueta = calculateMultiContainerNetWeight(['5630'], 'vasqueta_5_6k');
+assert(rec1Vasqueta.net === 5.0 && rec1Vasqueta.tare === 0.63, 'Recepción de 1 vasqueta (5630 g) suma 5.000 kg netos (-0.630 tara)');
+
+const rec2Vasquetas = calculateMultiContainerNetWeight(['5630', '4630'], 'vasqueta_5_6k');
+assert(rec2Vasquetas.net === 9.0 && rec2Vasquetas.tare === 1.26, 'Recepción de 2 vasquetas (5630 g + 4630 g) suma 9.000 kg netos (-1.260 tara)');
+
+const recBalde5L = calculateMultiContainerNetWeight(['4190'], 'balde_4k');
+assert(recBalde5L.net === 4.0 && recBalde5L.tare === 0.19, 'Recepción de 1 balde 5L (4190 g) suma 4.000 kg netos (-0.190 tara)');
+
+const recBalde10L = calculateMultiContainerNetWeight(['8270'], 'balde_8k');
+assert(recBalde10L.net === 8.0 && recBalde10L.tare === 0.27, 'Recepción de 1 balde 10L (8270 g) suma 8.000 kg netos (-0.270 tara)');
+
 // Resumen final
 console.log(`\n==================================================`);
 console.log(`RESULTADO FINAL: ${passed} pruebas superadas, ${failed} fallidas`);

@@ -301,7 +301,7 @@ const AppContent = () => {
               <button className={`tab-btn ${activeTab === 'pedidos_lista' ? 'active' : ''}`} onClick={() => setActiveTab('pedidos_lista')}>Mis Recepciones</button>
               <button className={`tab-btn ${activeTab === 'consumo' ? 'active' : ''}`} onClick={() => setActiveTab('consumo')}>Registrar Consumo Diario</button>
               <button className={`tab-btn ${activeTab === 'mi_stock' ? 'active' : ''}`} onClick={() => setActiveTab('mi_stock')}>Mi Stock Actual</button>
-              <button className={`tab-btn ${activeTab === 'ajuste_inventario' ? 'active' : ''}`} onClick={() => setActiveTab('ajuste_inventario')}>Ajuste Semanal</button>
+              <button className={`tab-btn ${activeTab === 'ajuste_inventario' ? 'active' : ''}`} onClick={() => setActiveTab('ajuste_inventario')}>Control diario</button>
               {user.sucursal_id === 4 && (
                 <button className={`tab-btn ${activeTab === 'retiro_interno' ? 'active' : ''}`} onClick={() => setActiveTab('retiro_interno')}>Retiro Interno (Fábrica)</button>
               )}

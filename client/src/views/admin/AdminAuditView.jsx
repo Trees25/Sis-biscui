@@ -661,7 +661,7 @@ const AdminAuditView = () => {
                 <option value="carga_inicial">📦 Carga de Stock Inicial</option>
                 <option value="recepcion">📥 Recepción de Pedidos</option>
                 <option value="envio_sucursal">📤 Envíos de Fábrica</option>
-                <option value="inventario">📋 Controles Semanales de Inventario</option>
+                <option value="inventario">📋 Controles Diarios de Inventario</option>
                 <option value="consumo_diario">☕ Consumos Diarios</option>
                 <option value="ajuste_manual">✏️ Ajustes Manuales Admin</option>
                 <option value="merma_inventario">📉 Mermas (Faltantes)</option>
