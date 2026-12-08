@@ -224,7 +224,8 @@ const BranchOrderView = () => {
           let catSuggestions = suggestions.filter(s => s.categoria === cat.id);
 
           if (orderSearchQuery) {
-            catSuggestions = catSuggestions.filter(s => s.nombre.toLowerCase().includes(orderSearchQuery.toLowerCase()) || formatTipo(s.tipo).toLowerCase().includes(orderSearchQuery.toLowerCase()));
+            const q = orderSearchQuery.toLowerCase();
+            catSuggestions = catSuggestions.filter(s => (s.nombre || '').toLowerCase().includes(q) || (formatTipo(s.tipo) || '').toLowerCase().includes(q));
           }
           if (cat.id === 'helados' && orderFormatFilter !== 'Todos') {
             if (orderFormatFilter === 'Vasqueta') {
@@ -255,7 +256,8 @@ const BranchOrderView = () => {
           let catSuggestions = suggestions.filter(s => s.categoria === cat.id);
 
           if (orderSearchQuery) {
-            catSuggestions = catSuggestions.filter(s => s.nombre.toLowerCase().includes(orderSearchQuery.toLowerCase()) || formatTipo(s.tipo).toLowerCase().includes(orderSearchQuery.toLowerCase()));
+            const q = orderSearchQuery.toLowerCase();
+            catSuggestions = catSuggestions.filter(s => (s.nombre || '').toLowerCase().includes(q) || (formatTipo(s.tipo) || '').toLowerCase().includes(q));
           }
           if (cat.id === 'helados' && orderFormatFilter !== 'Todos') {
             if (orderFormatFilter === 'Vasqueta') {
