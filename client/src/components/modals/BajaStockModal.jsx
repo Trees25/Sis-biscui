@@ -1,7 +1,16 @@
 import { useState, useMemo } from 'react';
 import { useData } from '../../context/DataContext';
-import { formatTipo, formatQuantity, normalizeWeight, isWeightProduct } from '../../utils/formatters';
+import {
+  formatTipo,
+  formatQuantity,
+  normalizeWeight,
+  getTareByTipo,
+  calculateMultiContainerNetWeight,
+  getContainerPluralLabel,
+  isWeightProduct
+} from '../../utils/formatters';
 import { MOTIVOS_BAJA_STOCK } from '../../utils/validators';
+import ContainerWeightInput from '../common/ContainerWeightInput';
 
 const BajaStockModal = () => {
   const {
@@ -20,6 +29,7 @@ const BajaStockModal = () => {
 
   const [searchFilter, setSearchFilter] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [containerWeights, setContainerWeights] = useState(['']);
 
   const filteredProducts = useMemo(() => {
     let prods = productos || [];
@@ -37,6 +47,8 @@ const BajaStockModal = () => {
   const selectedProd = productos.find(p => p.id === parseInt(bajaForm.producto_id, 10));
 
   const isWeight = isWeightProduct(selectedProd);
+  const tareVal = selectedProd ? getTareByTipo(selectedProd.tipo) : 0;
+  const usesContainers = isWeight && tareVal > 0;
 
   // Obtener stock actual disponible en esta sucursal
   const stockItem = (stockData || []).find(
@@ -46,9 +58,17 @@ const BajaStockModal = () => {
   );
   const stockActual = stockItem ? Number(stockItem.cantidad) : 0;
 
-  const numCantidad = isWeight ? normalizeWeight(bajaForm.cantidad) : Number(bajaForm.cantidad || 0);
+  const containerCalc = usesContainers
+    ? calculateMultiContainerNetWeight(containerWeights, selectedProd?.tipo)
+    : null;
+
+  const numCantidad = usesContainers
+    ? containerCalc.net
+    : (isWeight ? normalizeWeight(bajaForm.cantidad) : Number(bajaForm.cantidad || 0));
+
   const nuevoStock = Math.max(0, Number((stockActual - (numCantidad || 0)).toFixed(3)));
   const isExceeded = numCantidad > stockActual && stockActual > 0;
+  const hasIncompleteContainers = usesContainers && (containerWeights.length === 0 || containerCalc.hasEmpty);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -58,7 +78,20 @@ const BajaStockModal = () => {
       setErrorMsg('Debes seleccionar un producto o sabor.');
       return;
     }
-    if (!numCantidad || numCantidad <= 0) {
+    if (usesContainers) {
+      if (containerWeights.length === 0 || containerCalc.filledCount === 0) {
+        setErrorMsg('Indicá al menos 1 envase y su peso bruto en balanza para dar de baja.');
+        return;
+      }
+      if (containerCalc.hasEmpty) {
+        setErrorMsg('Completá el peso bruto de todos los envases cargados (o reducí la cantidad de envases).');
+        return;
+      }
+      if (numCantidad <= 0) {
+        setErrorMsg(`El peso neto descontando la tara (${tareVal.toFixed(3)} kg c/u) debe ser mayor a 0 kg.`);
+        return;
+      }
+    } else if (!numCantidad || numCantidad <= 0) {
       setErrorMsg('Ingresa una cantidad mayor a 0 para dar de baja.');
       return;
     }
@@ -67,8 +100,17 @@ const BajaStockModal = () => {
       return;
     }
     if (numCantidad > stockActual) {
-      setErrorMsg(`La cantidad a dar de baja (${numCantidad}) supera el stock disponible (${stockActual}).`);
+      setErrorMsg(`La cantidad neta a dar de baja (${numCantidad} ${isWeight ? 'kg' : 'u'}) supera el stock disponible (${stockActual} ${isWeight ? 'kg' : 'u'}).`);
       return;
+    }
+
+    // Si es helado en envases, anexar el desglose de bruto y tara en observaciones (máx 500 caracteres)
+    let finalObservaciones = (bajaForm.observaciones || '').trim();
+    if (usesContainers && containerCalc) {
+      const pluralLabel = getContainerPluralLabel(selectedProd?.tipo);
+      const tareNote = `(${containerCalc.filledCount} ${pluralLabel}: bruto ${containerCalc.gross.toFixed(3)} kg, tara ${containerCalc.tare.toFixed(3)} kg)`;
+      const combined = finalObservaciones ? `${finalObservaciones} ${tareNote}` : tareNote;
+      finalObservaciones = combined.slice(0, 500);
     }
 
     try {
@@ -77,7 +119,7 @@ const BajaStockModal = () => {
         producto_id: parseInt(bajaForm.producto_id, 10),
         cantidad: numCantidad,
         motivo: bajaForm.motivo || 'vencimiento',
-        observaciones: bajaForm.observaciones || '',
+        observaciones: finalObservaciones,
         es_evento: Boolean(bajaForm.es_evento)
       });
     } catch (err) {
@@ -182,7 +224,11 @@ const BajaStockModal = () => {
             <select
               className="form-control"
               value={bajaForm.producto_id || ''}
-              onChange={e => setBajaForm({ ...bajaForm, producto_id: e.target.value })}
+              onChange={e => {
+                setBajaForm({ ...bajaForm, producto_id: e.target.value, cantidad: '' });
+                setContainerWeights(['']);
+                setErrorMsg('');
+              }}
               required
             >
               <option value="">-- Seleccionar Producto / Sabor --</option>
@@ -214,57 +260,84 @@ const BajaStockModal = () => {
             }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.3rem' }}>
                 <span style={{ color: 'var(--text-light)' }}>Stock actual en sucursal:</span>
-                <strong>{formatQuantity(stockActual, { ...selectedProd, unidad_medida: isWeight ? 'peso' : selectedProd.unidad_medida })}</strong>
+                <strong>{formatQuantity(stockActual, selectedProd)}</strong>
               </div>
               {numCantidad > 0 && (
-                <div style={{ display: 'flex', justifyContent: 'space-between', color: isExceeded ? 'var(--danger)' : '#27ae60', fontWeight: 600 }}>
-                  <span>Stock resultante tras la baja:</span>
-                  <span>{formatQuantity(nuevoStock, { ...selectedProd, unidad_medida: isWeight ? 'peso' : selectedProd.unidad_medida })}</span>
-                </div>
+                <>
+                  {usesContainers && containerCalc && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--danger)', fontWeight: 600, marginBottom: '0.25rem' }}>
+                      <span>Peso neto a dar de baja (sin tara):</span>
+                      <span>-{formatQuantity(numCantidad, selectedProd)}</span>
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', color: isExceeded ? 'var(--danger)' : '#27ae60', fontWeight: 600 }}>
+                    <span>Stock resultante tras la baja:</span>
+                    <span>{formatQuantity(nuevoStock, selectedProd)}</span>
+                  </div>
+                </>
               )}
               {isExceeded && (
                 <p style={{ margin: '0.4rem 0 0 0', color: 'var(--danger)', fontSize: '0.78rem' }}>
-                  ⚠️ La cantidad a dar de baja supera el stock registrado disponible.
+                  ⚠️ La cantidad neta a dar de baja supera el stock registrado disponible.
                 </p>
               )}
             </div>
           )}
 
-          {/* Cantidad a eliminar */}
+          {/* Cantidad a eliminar (Envases con tara automática para vasquetas/baldes o input simple) */}
           <div className="form-group" style={{ marginBottom: '1rem' }}>
-            <label style={{ fontSize: '0.85rem', fontWeight: 600 }}>
-              Cantidad a dar de baja ({isWeight ? 'kg' : 'unidades'})
+            <label style={{ fontSize: '0.85rem', fontWeight: 600, display: 'block', marginBottom: '0.4rem' }}>
+              {usesContainers
+                ? 'Envases y peso bruto en balanza (la tara se descuenta automáticamente)'
+                : `Cantidad a dar de baja (${isWeight ? 'kg' : 'unidades'})`}
             </label>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <input
-                type="number"
-                step={isWeight ? "0.001" : "1"}
-                min={isWeight ? "0.001" : "1"}
-                max="100000"
-                className="form-control"
-                placeholder={isWeight ? "Ej. 4.500 (o 4500)" : "Ej. 2"}
-                value={bajaForm.cantidad || ''}
-                onChange={e => setBajaForm({ ...bajaForm, cantidad: e.target.value })}
-                onBlur={e => {
-                  if (isWeight && e.target.value !== '') {
-                    setBajaForm({ ...bajaForm, cantidad: normalizeWeight(e.target.value) });
-                  }
+
+            {usesContainers ? (
+              <ContainerWeightInput
+                product={selectedProd}
+                weights={containerWeights}
+                onChange={nextWeights => {
+                  setContainerWeights(nextWeights || []);
+                  setErrorMsg('');
                 }}
-                style={{ fontSize: '1.05rem', fontWeight: 700 }}
-                required
+                allowEmptyState={false}
+                compact={false}
+                disabled={loading}
               />
-              <span style={{ fontWeight: 600, color: 'var(--text-light)', minWidth: '35px' }}>
-                {isWeight ? 'kg' : 'u'}
-              </span>
-            </div>
-            {isWeight ? (
-              <small style={{ color: 'var(--text-light)', fontSize: '0.75rem', marginTop: '0.2rem', display: 'block' }}>
-                💡 Puedes ingresar gramos (ej: <code>4500</code> = 4.500 kg) o kilos directos con punto/coma.
-              </small>
             ) : (
-              <small style={{ color: 'var(--text-light)', fontSize: '0.75rem', marginTop: '0.2rem', display: 'block' }}>
-                💡 Ingresa la cantidad en números enteros de unidades (ej: <code>1</code>, <code>2</code>, <code>5</code>).
-              </small>
+              <>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <input
+                    type="number"
+                    step={isWeight ? "0.001" : "1"}
+                    min={isWeight ? "0.001" : "1"}
+                    max="100000"
+                    className="form-control"
+                    placeholder={isWeight ? "Ej. 4.500 (o 4500)" : "Ej. 2"}
+                    value={bajaForm.cantidad || ''}
+                    onChange={e => setBajaForm({ ...bajaForm, cantidad: e.target.value })}
+                    onBlur={e => {
+                      if (isWeight && e.target.value !== '') {
+                        setBajaForm({ ...bajaForm, cantidad: normalizeWeight(e.target.value) });
+                      }
+                    }}
+                    style={{ fontSize: '1.05rem', fontWeight: 700 }}
+                    required
+                  />
+                  <span style={{ fontWeight: 600, color: 'var(--text-light)', minWidth: '35px' }}>
+                    {isWeight ? 'kg' : 'u'}
+                  </span>
+                </div>
+                {isWeight ? (
+                  <small style={{ color: 'var(--text-light)', fontSize: '0.75rem', marginTop: '0.2rem', display: 'block' }}>
+                    💡 Puedes ingresar gramos (ej: <code>4500</code> = 4.500 kg) o kilos directos con punto/coma.
+                  </small>
+                ) : (
+                  <small style={{ color: 'var(--text-light)', fontSize: '0.75rem', marginTop: '0.2rem', display: 'block' }}>
+                    💡 Ingresa la cantidad en números enteros de unidades (ej: <code>1</code>, <code>2</code>, <code>5</code>).
+                  </small>
+                )}
+              </>
             )}
           </div>
 
@@ -315,7 +388,7 @@ const BajaStockModal = () => {
             <button
               type="submit"
               className="btn btn-danger"
-              disabled={loading || isExceeded || !numCantidad || numCantidad <= 0 || stockActual <= 0}
+              disabled={loading || isExceeded || hasIncompleteContainers || !numCantidad || numCantidad <= 0 || stockActual <= 0}
               style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}
             >
               {loading ? 'Procesando...' : '🗑️ Confirmar Baja y Restar Kilos'}
@@ -328,4 +401,3 @@ const BajaStockModal = () => {
 };
 
 export default BajaStockModal;
-

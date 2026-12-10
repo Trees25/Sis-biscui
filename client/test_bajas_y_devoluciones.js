@@ -197,6 +197,29 @@ assert(recBalde5L.net === 4.0 && recBalde5L.tare === 0.19, 'Recepción de 1 bald
 const recBalde10L = calculateMultiContainerNetWeight(['8270'], 'balde_8k');
 assert(recBalde10L.net === 8.0 && recBalde10L.tare === 0.27, 'Recepción de 1 balde 10L (8270 g) suma 8.000 kg netos (-0.270 tara)');
 
+// 10. Verificación de descuento de tara en devolución de helados a fábrica
+console.log('\n📌 Test 10: Descuento automático de tara en DevolucionFabricaModal');
+const devModalSrc = readFileSync('./src/components/modals/DevolucionFabricaModal.jsx', 'utf8');
+assert(devModalSrc.includes('ContainerWeightInput'), 'DevolucionFabricaModal usa ContainerWeightInput para vasquetas y baldes');
+assert(devModalSrc.includes('calculateMultiContainerNetWeight(containerWeights, selectedProd?.tipo)'), 'DevolucionFabricaModal calcula kilos netos descontando tara por cada envase');
+assert(devModalSrc.includes('getTareByTipo(selectedProd.tipo)'), 'DevolucionFabricaModal identifica envases con tara');
+
+const dev2Vasquetas = calculateMultiContainerNetWeight(['4630', '3630'], 'vasqueta_5_6k');
+assert(dev2Vasquetas.net === 7.0 && dev2Vasquetas.tare === 1.26, 'Devolución de 2 vasquetas (4630 g + 3630 g) transfiere 7.000 kg netos (-1.260 tara)');
+
+const devBalde5L = calculateMultiContainerNetWeight(['3190'], 'balde_4k');
+assert(devBalde5L.net === 3.0 && devBalde5L.tare === 0.19, 'Devolución de 1 balde 5L (3190 g) transfiere 3.000 kg netos (-0.190 tara)');
+
+const devBalde10L = calculateMultiContainerNetWeight(['5270'], 'balde_8k');
+assert(devBalde10L.net === 5.0 && devBalde10L.tare === 0.27, 'Devolución de 1 balde 10L (5270 g) transfiere 5.000 kg netos (-0.270 tara)');
+
+// 11. Verificación de descuento de tara en baja/descarte de helados
+console.log('\n📌 Test 11: Descuento automático de tara en BajaStockModal');
+const bajaModalSrc = readFileSync('./src/components/modals/BajaStockModal.jsx', 'utf8');
+assert(bajaModalSrc.includes('ContainerWeightInput'), 'BajaStockModal usa ContainerWeightInput para vasquetas y baldes');
+assert(bajaModalSrc.includes('calculateMultiContainerNetWeight(containerWeights, selectedProd?.tipo)'), 'BajaStockModal calcula kilos netos descontando tara por cada envase');
+assert(bajaModalSrc.includes('getTareByTipo(selectedProd.tipo)'), 'BajaStockModal identifica envases con tara');
+
 // Resumen final
 console.log(`\n==================================================`);
 console.log(`RESULTADO FINAL: ${passed} pruebas superadas, ${failed} fallidas`);
