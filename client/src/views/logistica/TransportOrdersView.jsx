@@ -45,7 +45,7 @@ const TransportOrdersView = () => {
                             <td>#{order.id}</td>
                             <td><strong>{order.sucursal_nombre}</strong></td>
                             <td><span className={getBadgeClass(order.estado)}>{translateState(order.estado)}</span></td>
-                            <td>{formatDate()}</td>
+                            <td>{formatDate(order.created_at || order.fecha_solicitud)}</td>
                             <td>
                               <button className="btn btn-secondary btn-sm" onClick={() => viewOrderDetail(order.id)}>
                                 Revisar y Preparar

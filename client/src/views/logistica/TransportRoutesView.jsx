@@ -53,7 +53,7 @@ const TransportRoutesView = () => {
                             <td>#{order.id}</td>
                             <td><strong>{order.sucursal_nombre}</strong></td>
                             <td><span className={getBadgeClass(order.estado)}>{translateState(order.estado)}</span></td>
-                            <td>{order.fecha_preparacion ? formatDate() : '-'}</td>
+                            <td>{order.fecha_preparacion ? formatDate(order.fecha_preparacion) : '-'}</td>
                             <td>
                               <button className="btn btn-primary btn-sm" onClick={() => viewOrderDetail(order.id)}>
                                 {order.estado === 'preparado' ? 'Iniciar Carga' : 'Ver y Gestionar'}

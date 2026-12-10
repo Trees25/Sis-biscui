@@ -174,10 +174,11 @@ export const formatQuantityShort = (cantidad, p) => {
 };
 
 export const formatTipo = (tipo) => {
+  if (!tipo) return '';
   if (tipo === 'vasqueta_5_6k') return 'Vasqueta';
   if (tipo === 'balde_4k') return 'Balde 5L';
   if (tipo === 'balde_8k') return 'Balde 10L';
-  return tipo?.replace(/_/g, ' ');
+  return String(tipo).replace(/_/g, ' ');
 };
 
 export const getBadgeClass = (state) => {
@@ -197,16 +198,29 @@ export const translateState = (state) => {
 
 export const formatDate = (dateString) => {
   if (!dateString) return '-';
-  let ds = dateString;
-  // If the date string doesn't specify a timezone, assume it's UTC from the database
-  if (!ds.includes('Z') && !ds.match(/[+-]\d{2}:\d{2}$/)) {
+  let ds = String(dateString).trim();
+  // Si es solo fecha sin hora (YYYY-MM-DD), evitar corrimiento por zona horaria
+  if (/^\d{4}-\d{2}-\d{2}$/.test(ds)) {
+    const [y, m, day] = ds.split('-');
+    return `${day}/${m}/${y}`;
+  }
+  // Si el string no especifica zona horaria (Z, +00, +00:00, -03, -03:00), asumir UTC de Postgres
+  if (!/([zZ]|[+-]\d{2}(:?\d{2})?)$/.test(ds)) {
     if (!ds.includes('T')) {
       ds = ds.replace(' ', 'T');
     }
     ds += 'Z';
   }
   const d = new Date(ds);
-  return d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+  if (isNaN(d.getTime())) return '-';
+  const datePart = d.toLocaleDateString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires' });
+  const timePart = d.toLocaleTimeString('es-AR', {
+    timeZone: 'America/Argentina/Buenos_Aires',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  });
+  return `${datePart} ${timePart}`;
 };
 
 export const getCategoryEmoji = (id) => {

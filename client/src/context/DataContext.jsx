@@ -171,10 +171,11 @@ const getFlavorName = fullName => {
   return fullName.replace(/^Vasqueta /, '').replace(/^Balde /, '').replace(/ \(5-6kg\)$/, '').replace(/ \(4kg\)$/, '').replace(/ \(8kg\)$/, '').replace(/ 5k$/, '').replace(/ 10k$/, '').replace(/ \(5k\)$/, '').replace(/ \(10k\)$/, '').replace(/ 5L$/i, '').replace(/ 10L$/i, '').replace(/ \(5L\)$/i, '').replace(/ \(10L\)$/i);
 };
 const formatTipo = tipo => {
+  if (!tipo) return '';
   if (tipo === 'vasqueta_5_6k') return 'Vasqueta';
   if (tipo === 'balde_4k') return 'Balde 5L';
   if (tipo === 'balde_8k') return 'Balde 10L';
-  return tipo?.replace(/_/g, ' ');
+  return String(tipo).replace(/_/g, ' ');
 };
 export const DataProvider = ({ children }) => {
   const {

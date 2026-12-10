@@ -239,7 +239,8 @@ const AdminOrdersView = () => {
         }
       }
       if (adminOrderSearch) {
-        filteredProds = filteredProds.filter(p => p.nombre.toLowerCase().includes(adminOrderSearch.toLowerCase()) || formatTipo(p.tipo).toLowerCase().includes(adminOrderSearch.toLowerCase()));
+        const q = adminOrderSearch.toLowerCase();
+        filteredProds = filteredProds.filter(p => (p.nombre || '').toLowerCase().includes(q) || (formatTipo(p.tipo) || '').toLowerCase().includes(q));
       }
       if (adminOrderSupplierFilter) {
         filteredProds = filteredProds.filter(p => p.proveedor_id === parseInt(adminOrderSupplierFilter));
